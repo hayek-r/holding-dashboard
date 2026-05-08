@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>R老大｜持仓实时决策看板（自动财报版）</title>
+  <style>
+    :root { --bg:#09111f; --panel:#101a31; --panel2:#15213d; --line:rgba(255,255,255,.08); --text:#eef4ff; --muted:#98a8c9; --red:#ff5b6e; --green:#20c997; --yellow:#ffcc66; --blue:#73b7ff; }
+    *{box-sizing:border-box} body{margin:0;color:var(--text);background:linear-gradient(180deg,#08101d,#0d1730);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+    .wrap{max-width:1600px;margin:0 auto;padding:20px}.hero,.card{background:rgba(16,26,49,.94);border:1px solid var(--line);border-radius:18px;box-shadow:0 10px 26px rgba(0,0,0,.2)}
+    .hero{padding:22px 24px}.hero h1{margin:0;font-size:30px}.sub{color:var(--muted);margin-top:8px;font-size:13px;line-height:1.7}.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+    .btn{background:#203258;color:#fff;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px 14px;cursor:pointer;font-size:13px}.btn:hover{filter:brightness(1.08)}
+    .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px;margin-top:14px}.card{padding:16px}.span-12{grid-column:span 12}.span-8{grid-column:span 8}.span-7{grid-column:span 7}.span-6{grid-column:span 6}.span-5{grid-column:span 5}.span-4{grid-column:span 4}.span-3{grid-column:span 3}
+    .kpi-label{color:var(--muted);font-size:12px}.kpi-value{font-size:30px;font-weight:800;margin-top:8px}.kpi-note{color:var(--muted);font-size:12px;margin-top:6px;line-height:1.6}.section-title{font-size:17px;font-weight:800;margin:0 0 12px}.small{font-size:12px;color:var(--muted)}
+    table{width:100%;border-collapse:collapse} th,td{padding:9px 8px;border-bottom:1px solid var(--line);font-size:12px;text-align:left;vertical-align:middle} th{color:var(--muted);font-weight:600;position:sticky;top:0;background:rgba(16,26,49,.98)} tr:last-child td{border-bottom:none}
+    .num{text-align:right;font-variant-numeric:tabular-nums}.pos{color:var(--red);font-weight:700}.neg{color:var(--green);font-weight:700}.neu{color:var(--text)}
+    .tag{display:inline-block;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700}.core{background:rgba(115,183,255,.14);color:#9ed0ff}.attack{background:rgba(255,204,102,.14);color:#ffd98e}.watch{background:rgba(32,201,151,.14);color:#84efc9}.tail{background:rgba(255,91,110,.14);color:#ff98a5}
+    .input{width:100%;background:#0d162c;color:#fff;border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:8px 10px;font-size:12px}.table-wrap{max-height:660px;overflow:auto;border-radius:14px}
+    .note-list{display:grid;gap:10px}.note{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:12px 14px}.bar{height:10px;background:rgba(255,255,255,.06);border-radius:999px;overflow:hidden}
+    .fill-blue{height:100%;background:linear-gradient(90deg,#5aa9ff,#7f86ff)}.fill-red{height:100%;background:linear-gradient(90deg,#ff7d7d,#ff5b6e)}.fill-green{height:100%;background:linear-gradient(90deg,#13c49b,#35e6b8)}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+    @media (max-width:1200px){.span-8,.span-7,.span-6,.span-5,.span-4,.span-3{grid-column:span 12}}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <section class="hero">
+    <h1>R老大｜持仓实时决策看板（自动财报版）</h1>
+    <div class="sub">支持：实时行情自动刷新、自动抓最新季报核心指标、可直接维护成本价/持股数自动算浮盈亏。<br>说明：行情默认每20秒刷新；财报默认从东方财富 F10 接口自动抓最新一期；持仓参数保存在浏览器本地。</div>
+    <div class="toolbar">
+      <button class="btn" onclick="refreshAll()">立即刷新全部</button>
+      <button class="btn" onclick="saveHoldings()">保存持仓参数</button>
+      <button class="btn" onclick="exportConfig()">导出配置JSON</button>
+      <button class="btn" onclick="document.getElementById('importFile').click()">导入配置JSON</button>
+      <input id="importFile" type="file" accept="application/json" style="display:none" onchange="importConfig(event)">
+      <span class="small" id="lastUpdate">等待首次刷新…</span>
+    </div>
+  </section>
+
+  <div class="grid">
+    <div class="card span-3"><div class="kpi-label">组合健康度</div><div class="kpi-value">7.8 / 10</div><div class="kpi-note">当前仍是高质量进攻盘，不是均衡防守盘</div></div>
+    <div class="card span-3"><div class="kpi-label">已录入持仓市值</div><div class="kpi-value" id="marketValue">--</div><div class="kpi-note">持股数 × 最新价</div></div>
+    <div class="card span-3"><div class="kpi-label">浮动盈亏</div><div class="kpi-value" id="pnlValue">--</div><div class="kpi-note">成本价、持股数、最新价自动计算</div></div>
+    <div class="card span-3"><div class="kpi-label">实时仓位合计</div><div class="kpi-value" id="weightSum">--</div><div class="kpi-note">检查是否仓位过满或结构失衡</div></div>
+
+    <div class="card span-8">
+      <h3 class="section-title">实时持仓总表</h3>
+      <div class="table-wrap"><table><thead><tr>
+        <th>股票</th><th>代码</th><th>分层</th><th class="num">持仓%</th><th class="num">现价</th><th class="num">涨跌幅</th><th class="num">涨跌额</th><th class="num">量比</th><th class="num">成交额(亿)</th><th class="num">主力净流入(万)</th><th class="num">成本价</th><th class="num">持股数</th><th class="num">市值</th><th class="num">盈亏</th><th>备注</th>
+      </tr></thead><tbody id="holdingsBody"></tbody></table></div>
+    </div>
+
+    <div class="card span-4">
+      <h3 class="section-title">组合浓度雷达</h3>
+      <div class="small">核心四仓占比</div><div class="bar" style="margin:6px 0 12px"><div class="fill-blue" id="coreBar" style="width:0%"></div></div>
+      <div class="small">双核心占比（长川+曙光）</div><div class="bar" style="margin:6px 0 12px"><div class="fill-red" id="doubleCoreBar" style="width:0%"></div></div>
+      <div class="small">尾仓占比</div><div class="bar" style="margin:6px 0 12px"><div class="fill-green" id="tailBar" style="width:0%"></div></div>
+      <div class="note-list" style="margin-top:14px">
+        <div class="note"><strong>自动财报字段</strong><br><span class="small">自动抓：最新财报期、营收同比、归母净利同比、毛利率、ROE、资产负债率、每股经营现金流。</span></div>
+        <div class="note"><strong>投资使用方法</strong><br><span class="small">日常盯盘看行情列；看基本面变化时盯财报卡片是否出现“营收增、利润降、现金流差”的背离。</span></div>
+      </div>
+    </div>
+
+    <div class="card span-7">
+      <h3 class="section-title">自动财报核心指标</h3>
+      <div class="table-wrap" style="max-height:430px"><table><thead><tr>
+        <th>股票</th><th>最新财报期</th><th class="num">营收(亿)</th><th class="num">营收同比</th><th class="num">归母净利(亿)</th><th class="num">净利同比</th><th class="num">毛利率</th><th class="num">ROE</th><th class="num">资产负债率</th><th class="num">每股经营现金流</th>
+      </tr></thead><tbody id="financialBody"></tbody></table></div>
+    </div>
+
+    <div class="card span-5">
+      <h3 class="section-title">实时决策提示</h3>
+      <div class="note-list" id="decisionNotes"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const DEFAULT_HOLDINGS = [
+  {name:'深科技', code:'000021', market:'SZ', weight:5.5, tier:'watch', cost:'', shares:'', note:'科技硬件映射'},
+  {name:'中科曙光', code:'603019', market:'SH', weight:10.5, tier:'core', cost:'', shares:'', note:'算力中军'},
+  {name:'兆易创新', code:'603986', market:'SH', weight:8.0, tier:'core', cost:'', shares:'', note:'半导体设计核心'},
+  {name:'景嘉微', code:'300474', market:'SZ', weight:6.6, tier:'attack', cost:'', shares:'', note:'高弹性芯片映射'},
+  {name:'长川科技', code:'300604', market:'SZ', weight:11.0, tier:'attack', cost:'', shares:'', note:'半导体设备核心进攻仓'},
+  {name:'迈为股份', code:'300751', market:'SZ', weight:6.0, tier:'watch', cost:'', shares:'', note:'高端制造副仓'},
+  {name:'中材科技', code:'002080', market:'SZ', weight:1.0, tier:'tail', cost:'', shares:'', note:'尾仓'},
+  {name:'德龙激光', code:'688170', market:'SH', weight:4.9, tier:'watch', cost:'', shares:'', note:'高波动制造映射'},
+  {name:'指南针', code:'300803', market:'SZ', weight:7.1, tier:'watch', cost:'', shares:'', note:'情绪弹性仓'},
+  {name:'鹏鼎控股', code:'002938', market:'SZ', weight:8.7, tier:'core', cost:'', shares:'', note:'AI硬件链核心'},
+  {name:'杉杉股份', code:'600884', market:'SH', weight:2.6, tier:'tail', cost:'', shares:'', note:'尾仓'},
+  {name:'恒铭达', code:'002947', market:'SZ', weight:4.6, tier:'watch', cost:'', shares:'', note:'AI硬件配套'},
+  {name:'恒誉环保', code:'688309', market:'SH', weight:2.8, tier:'tail', cost:'', shares:'', note:'尾仓'},
+  {name:'复旦微电', code:'688385', market:'SH', weight:2.24, tier:'watch', cost:'', shares:'', note:'半导体试仓'}
+];
+let holdings = JSON.parse(localStorage.getItem('r_holdings_live_auto_fin') || 'null') || DEFAULT_HOLDINGS;
+let quoteMap = {}, financialMap = {};
+
+function secid(h){ return (['60','68','90'].some(p=>h.code.startsWith(p)) ? '1.' : '0.') + h.code; }
+function finCode(h){ return h.market + h.code; }
+function saveHoldings(){ localStorage.setItem('r_holdings_live_auto_fin', JSON.stringify(holdings)); alert('已保存到本地浏览器'); }
+function exportConfig(){ const blob = new Blob([JSON.stringify({holdings}, null, 2)], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'holding-dashboard-config-auto-fin.json'; a.click(); }
+function importConfig(e){ const file=e.target.files[0]; if(!file) return; const reader=new FileReader(); reader.onload=()=>{ try{ const data=JSON.parse(reader.result); if(data.holdings) holdings=data.holdings; localStorage.setItem('r_holdings_live_auto_fin', JSON.stringify(holdings)); renderAll(); refreshAll(); alert('导入成功'); }catch(err){ alert('导入失败'); } }; reader.readAsText(file); }
+function fmtNum(v,d=2){ if(v===''||v===null||v===undefined||isNaN(v)) return '--'; return Number(v).toLocaleString('zh-CN',{minimumFractionDigits:d,maximumFractionDigits:d}); }
+function clsBySign(v){ if(v>0) return 'pos'; if(v<0) return 'neg'; return 'neu'; }
+function tierTag(t){ const map={core:['核心保留','core'],attack:['核心但偏进攻','attack'],watch:['观察/过渡','watch'],tail:['尾仓','tail']}; const [txt,cls]=map[t]||['观察','watch']; return `<span class="tag ${cls}">${txt}</span>`; }
+function inputNumber(idx,key,value){ return `<input class="input mono" type="number" step="0.01" value="${value ?? ''}" onchange="updateHolding(${idx},'${key}',this.value)">`; }
+function updateHolding(idx,key,value){ holdings[idx][key]=value===''?'':Number(value); localStorage.setItem('r_holdings_live_auto_fin', JSON.stringify(holdings)); renderHoldings(); renderSummary(); renderDecisionNotes(); }
+
+function renderHoldings(){
+  document.getElementById('holdingsBody').innerHTML = holdings.map((h,idx)=>{
+    const q=quoteMap[h.code]||{}; const price=Number(q.f2), pct=Number(q.f3), chg=Number(q.f4), amountYi=Number(q.f6||0)/1e8, vol=Number(q.f10||0), mainNet=Number(q.f62||0)/10000;
+    const shares=Number(h.shares||0), cost=Number(h.cost||0), mv=(shares&&price)?shares*price:0, pnl=(shares&&price&&cost)?(price-cost)*shares:0;
+    return `<tr><td><strong>${h.name}</strong></td><td class="mono">${h.code}</td><td>${tierTag(h.tier)}</td><td class="num">${inputNumber(idx,'weight',h.weight)}</td><td class="num ${clsBySign(chg)}">${fmtNum(price)}</td><td class="num ${clsBySign(pct)}">${isNaN(pct)?'--':fmtNum(pct)+'%'}</td><td class="num ${clsBySign(chg)}">${isNaN(chg)?'--':fmtNum(chg)}</td><td class="num ${clsBySign(vol-1)}">${vol?fmtNum(vol):'--'}</td><td class="num">${amountYi?fmtNum(amountYi):'--'}</td><td class="num ${clsBySign(mainNet)}">${mainNet?fmtNum(mainNet):'--'}</td><td class="num">${inputNumber(idx,'cost',h.cost)}</td><td class="num">${inputNumber(idx,'shares',h.shares)}</td><td class="num">${mv?fmtNum(mv,0):'--'}</td><td class="num ${clsBySign(pnl)}">${pnl?fmtNum(pnl,0):'--'}</td><td>${h.note||''}</td></tr>`;
+  }).join('');
+}
+
+function renderFinancials(){
+  document.getElementById('financialBody').innerHTML = holdings.map(h=>{
+    const f=financialMap[finCode(h)]||{};
+    return `<tr>
+      <td><strong>${h.name}</strong></td>
+      <td>${f.REPORT_DATE_NAME || '--'}</td>
+      <td class="num">${f.TOTALOPERATEREVE!=null?fmtNum(f.TOTALOPERATEREVE/1e8):'--'}</td>
+      <td class="num ${clsBySign(Number(f.TOTALOPERATEREVETZ))}">${f.TOTALOPERATEREVETZ!=null?fmtNum(f.TOTALOPERATEREVETZ)+'%':'--'}</td>
+      <td class="num">${f.PARENTNETPROFIT!=null?fmtNum(f.PARENTNETPROFIT/1e8):'--'}</td>
+      <td class="num ${clsBySign(Number(f.PARENTNETPROFITTZ))}">${f.PARENTNETPROFITTZ!=null?fmtNum(f.PARENTNETPROFITTZ)+'%':'--'}</td>
+      <td class="num">${f.XSMLL!=null?fmtNum(f.XSMLL)+'%':'--'}</td>
+      <td class="num">${f.ROEJQ!=null?fmtNum(f.ROEJQ)+'%':'--'}</td>
+      <td class="num">${f.ZCFZL!=null?fmtNum(f.ZCFZL)+'%':'--'}</td>
+      <td class="num ${clsBySign(Number(f.MGJYXJJE))}">${f.MGJYXJJE!=null?fmtNum(f.MGJYXJJE):'--'}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderSummary(){
+  const totalWeight=holdings.reduce((s,h)=>s+Number(h.weight||0),0);
+  const totalMV=holdings.reduce((s,h)=>{const p=Number((quoteMap[h.code]||{}).f2||0),sh=Number(h.shares||0); return s+p*sh;},0);
+  const totalPNL=holdings.reduce((s,h)=>{const p=Number((quoteMap[h.code]||{}).f2||0),sh=Number(h.shares||0),c=Number(h.cost||0); return s+((p&&sh&&c)?(p-c)*sh:0);},0);
+  const coreCodes=['603019','300604','603986','002938'];
+  const coreWeight=holdings.filter(h=>coreCodes.includes(h.code)).reduce((s,h)=>s+Number(h.weight||0),0);
+  const doubleCore=holdings.filter(h=>['603019','300604'].includes(h.code)).reduce((s,h)=>s+Number(h.weight||0),0);
+  const tailWeight=holdings.filter(h=>h.tier==='tail').reduce((s,h)=>s+Number(h.weight||0),0);
+  document.getElementById('weightSum').textContent=fmtNum(totalWeight)+'%';
+  document.getElementById('marketValue').textContent=totalMV?fmtNum(totalMV,0):'--';
+  const pnl=document.getElementById('pnlValue'); pnl.textContent=totalPNL?fmtNum(totalPNL,0):'--'; pnl.className='kpi-value '+clsBySign(totalPNL);
+  document.getElementById('coreBar').style.width=Math.min(coreWeight,100)+'%';
+  document.getElementById('doubleCoreBar').style.width=Math.min(doubleCore,100)+'%';
+  document.getElementById('tailBar').style.width=Math.min(tailWeight,100)+'%';
+}
+
+function renderDecisionNotes(){
+  const hMap=Object.fromEntries(holdings.map(h=>[h.code,h])); const n=[];
+  if((hMap['300604']?.weight||0)>=11) n.push({t:'长川科技',d:'当前 11% 左右，仍处于偏进攻第一重仓区。若板块承接减弱，优先考虑压回 9%-10%。'});
+  if((hMap['300803']?.weight||0)>=7) n.push({t:'指南针',d:'当前仓位依然偏高，但不属于最硬主线锚。若强度不延续，它仍是优先优化对象。'});
+  const fin603019=financialMap['SH603019']; if(fin603019 && Number(fin603019.MGJYXJJE)<0) n.push({t:'中科曙光财报提示',d:'最新每股经营现金流为负，说明订单扩张与现金回款节奏需要一起看，不能只盯收入和利润。'});
+  const fin300474=financialMap['SZ300474']; if(fin300474 && Number(fin300474.PARENTNETPROFIT)<0) n.push({t:'景嘉微财报提示',d:'最新一期归母净利润为负，弹性在，但财报质量要盯紧，仓位不宜重新做大。'});
+  n.push({t:'使用建议',d:'财报卡片重点看三种背离：营收增但利润降；利润增但现金流差；毛利率掉而估值还高。出现两项同时恶化，要降预期。'});
+  document.getElementById('decisionNotes').innerHTML=n.map(x=>`<div class="note"><strong>${x.t}</strong><br><span class="small">${x.d}</span></div>`).join('');
+}
+
+function renderAll(){ renderHoldings(); renderFinancials(); renderSummary(); renderDecisionNotes(); }
+
+async function fetchFinancials(){
+  const tasks = holdings.map(async h => {
+    const code = finCode(h);
+    const url = `https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew?type=0&code=${code}`;
+    try {
+      const res = await fetch(url, {cache:'no-store'});
+      const json = await res.json();
+      if(json && json.data && json.data.length) financialMap[code] = json.data[0];
+    } catch(e) {}
+  });
+  await Promise.all(tasks);
+}
+
+function refreshQuotes(){
+  return new Promise((resolve) => {
+    const codes=holdings.map(secid).join(','); const cb='cb_'+Date.now();
+    window[cb]=function(resp){ try{ const diff=resp?.data?.diff||[]; quoteMap={}; diff.forEach(x=>quoteMap[x.f12]=x); }catch(e){} finally{ try{delete window[cb]}catch(_){} const s=document.getElementById(cb); if(s) s.remove(); resolve(); } };
+    const script=document.createElement('script'); script.id=cb; script.src=`https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f3,f4,f12,f14,f10,f6,f62&secids=${codes}&cb=${cb}`; script.onerror=()=>resolve(); document.body.appendChild(script);
+  });
+}
+
+async function refreshAll(){
+  document.getElementById('lastUpdate').textContent='刷新中…';
+  await Promise.all([refreshQuotes(), fetchFinancials()]);
+  renderAll();
+  document.getElementById('lastUpdate').textContent='最近刷新：'+new Date().toLocaleString('zh-CN');
+}
+
+renderAll(); refreshAll(); setInterval(refreshAll, 60000);
+</script>
+</body>
+</html>
